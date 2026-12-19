@@ -449,7 +449,6 @@
     var html = topBar(title, '<button data-do="restart">Restart</button>');
     html += lineScore(g, lines(G), sums(G), G.over ? null : { inning: G.inning });
     if (!G.over) {
-      html += '<button class="boxbtn" data-do="box">Box Score</button>';
       var batter = G.batter(), pitcher = G.fld().pitcher;
       var t = Stats.totals(finished());
       var bs = t.batting[batter.id] || { H: 0, AB: 0, HR: 0, RBI: 0 };
@@ -464,7 +463,7 @@
       html += '<div class="situation">' + diamond(G) +
         '<div class="count"><div class="inning">' + (G.half ? '&#9660;' : '&#9650;') + ' ' + G.inning + '</div>' +
         '<div class="outs">' + [0, 1].map(function (i) { return '<i' + (G.outs > i ? ' class="on"' : '') + '></i>'; }).join('') +
-        '<span>' + G.outs + ' out</span></div></div></div>';
+        '<span>' + G.outs + ' out</span></div><button class="boxbtn" data-do="box">Box Score</button></div></div>';
       html += '<div class="matchup">' +
         '<button class="' + batSide + '" data-card="bat:' + batter.id + '"><small>At bat &middot; ' + batter.pos + ' &middot; ' + G.bat().team + '</small>' +
         '<b>' + esc(batter.card.name) + fastMark(batter.card) + '</b><span>' + today.H + ' for ' + today.AB + ' today' +
@@ -472,6 +471,11 @@
           ((bs.HR || 0) + today.HR) + ' HR') + '</span></button>' +
         '<button class="' + pitSide + '" data-card="pit:' + pitcher.id + '"><small>Pitching &middot; ' + G.fld().team + '</small><b>' + esc(pitcher.card.name) +
         '</b><span>' + line + ' &middot; ' + pitcher.s.SO + ' SO today</span></button></div>';
+      // the bar keeps its height when there is nothing to say, so the buttons never move
+      var notes = Stats.hitterNotes(finished().filter(function (x) { return x.num < g.num; }),
+        batter.id, batter.log, DATA.teams.length, batter.pos === 'P').slice(0, 2);
+      html += '<div class="buzz ' + batSide + (notes.length ? '' : ' quiet') + '">' +
+        notes.map(function (n) { return '<p>' + esc(n) + '</p>'; }).join('') + '</div>';
     }
     html += '<div id="roll">' + rollHtml(G.last) + '</div>';
     html += '<div class="bar">' + buttons(G) + '</div>';

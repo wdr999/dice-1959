@@ -78,6 +78,69 @@
     return { batting: batting, pitching: pitching };
   }
 
+  /* Colour for the man coming to bat, best first. earlier: the finished games before
+     this one, in schedule order; log: what he has done today; teams: how many there are.
+     A pitcher batting gets today's notes only. */
+  var STREAK_FROM = 10, SLUMP_FROM = 12, LEADER_HR = 3, LEADER_RBI = 10;
+
+  function hitterNotes(earlier, id, log, teams, pitcher) {
+    var today = parseLog(log), notes = [];
+    var missing = [['1', 'A single'], ['2', 'A double'], ['3', 'A triple'], ['4', 'A homer']]
+      .filter(function (hit) { return log.indexOf(hit[0]) < 0; });
+    if (!missing.length) notes.push('Has hit for the cycle today!');
+    else if (missing.length === 1) notes.push(missing[0][1] + ' short of the cycle');
+    var slam = log.indexOf('4rbbbb') >= 0;
+    if (slam) notes.push('Grand slam today');
+    if (today.HR >= 2) notes.push(today.HR + ' home runs today');
+    if (today.RBI >= (slam ? 5 : 4)) notes.push(today.RBI + ' RBI today');
+    if (today.H >= 3) notes.push(today.H + ' hits today');
+    if (today.SB >= 2) notes.push(today.SB + ' stolen bases today');
+    var strikeouts = today.SO >= 3 ? today.SO + ' strikeouts today' : null;
+
+    if (!pitcher) {
+      var all = {}, streak = 0, hitless = 0;
+      var trail = function (text) {                       // at-bats since the last hit
+        for (var i = 0; i < text.length; i++) {
+          if ('1234'.indexOf(text[i]) >= 0) hitless = 0;
+          else if ('okedtf'.indexOf(text[i]) >= 0) hitless++;
+        }
+      };
+      earlier.forEach(function (game) {
+        game.rows.forEach(function (row) {
+          if (row.pos === 'SP' || row.pos === 'P') return;
+          var s = parseLog(row.log);
+          add(all[row.id] || (all[row.id] = {}), s);
+          if (row.id !== id) return;
+          streak = s.H ? streak + 1 : 0;
+          trail(row.log || '');
+        });
+      });
+      trail(log);
+      var mine = add(add({ H: 0, AB: 0, HR: 0, RBI: 0 }, all[id] || {}), today);
+      all[id] = mine;
+
+      if (today.H && streak + 1 >= STREAK_FROM) notes.push('Hitting streak now ' + (streak + 1) + ' games');
+      else if (!today.H && streak >= STREAK_FROM) notes.push(streak + '-game hitting streak on the line');
+
+      var lead = function (value, others, what, text) {
+        var best = Math.max.apply(null, [0].concat(others));
+        if (value < best) return;
+        notes.push((value > best ? 'Leads the league' : 'Tied for the league lead') + ' in ' + what + ' (' + text + ')');
+      };
+      var rest = Object.keys(all).filter(function (k) { return k !== id; }).map(function (k) { return all[k]; });
+      var minAB = teams ? 2.6 * 2 * earlier.length / teams : 0;
+      if (mine.HR >= LEADER_HR) lead(mine.HR, rest.map(function (b) { return b.HR; }), 'home runs', mine.HR);
+      if (mine.RBI >= LEADER_RBI) lead(mine.RBI, rest.map(function (b) { return b.RBI; }), 'RBI', mine.RBI);
+      if (minAB >= 20 && mine.AB >= minAB) {
+        lead(round(mine.H / mine.AB, 3), rest.filter(function (b) { return b.AB >= minAB; })
+          .map(function (b) { return round(b.H / b.AB, 3); }), 'batting', avg(mine.H, mine.AB));
+      }
+      if (strikeouts) notes.push(strikeouts);
+      if (hitless >= SLUMP_FROM) notes.push('0 for the last ' + hitless);
+    } else if (strikeouts) notes.push(strikeouts);
+    return notes;
+  }
+
   // rounds as the Python report does: an exact half goes to the even digit
   function round(x, places) {
     var half = x * Math.pow(2, places + 1);
@@ -434,7 +497,7 @@
   }
 
   var api = { parseLog: parseLog, summary: summary, standings: standings, totals: totals,
-              leaders: leaders, gameHighs: gameHighs, teamStats: teamStats, league: league, avg: avg, era: era, innings: innings };
+              leaders: leaders, hitterNotes: hitterNotes, gameHighs: gameHighs, teamStats: teamStats, league: league, avg: avg, era: era, innings: innings };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Stats = api;
 })(this);
