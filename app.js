@@ -3,6 +3,8 @@
   'use strict';
 
   var DATA = window.DICE_DATA;
+  DATA.names.East = 'East All-Stars';
+  DATA.names.West = 'West All-Stars';
   var KEY = 'dice-1959';
   var UNDO = KEY + '-before-reset';
   var app = document.getElementById('app');
@@ -52,13 +54,33 @@
     });
   }
 
-  function meta(num) { return DATA.games.filter(function (g) { return g.num === num; })[0]; }
+  function meta(num) { return num === 'AS' ? allStarGame() : DATA.games.filter(function (g) { return g.num === num; })[0]; }
   // the workbook's result wins over one played here
-  function rowsOf(g) { return g.result || (saved.done[g.num] && saved.done[g.num].rows) || null; }
+  function fromBook(g) { return g.result || null; }
+  function rowsOf(g) { return fromBook(g) || (saved.done[g.num] && saved.done[g.num].rows) || null; }
 
   function finished() {
     return DATA.games.filter(rowsOf).map(function (g) {
       return { num: g.num, round: g.round, away: g.away, home: g.home, rows: rowsOf(g) };
+    });
+  }
+
+  /* The All-Star game is an exhibition: it is kept under the key AS, apart from the season's games,
+     and finished() never lists it, so no standing or statistic ever counts it. */
+  function asReady() { return AllStar.ready(finished(), DATA); }
+  function asSelection() { return AllStar.select(finished(), DATA); }
+
+  function allStarGame() {
+    var picks = asSelection();
+    if (!picks.squads.every(function (s) { return s.complete; })) return null;
+    if (!saved.asHome) { saved.asHome = die() <= 3 ? 'East' : 'West'; store(); }    // drawn once
+    return AllStar.describe(picks, saved.asHome, DATA);
+  }
+
+  // the All-Star game is next once round 20 is done, before any later round is started
+  function asDue() {
+    return !saved.done.AS && asReady() && !DATA.games.some(function (g) {
+      return g.round > AllStar.AFTER_ROUND && (rowsOf(g) || saved.live[g.num]);
     });
   }
 
@@ -73,20 +95,25 @@
   function home() {
     var next = DATA.games.filter(function (g) { return !rowsOf(g); })[0];
     var played = DATA.games.filter(rowsOf).length;
-    var live = Object.keys(saved.live).map(Number).sort(function (a, b) { return a - b; })[0];
-    var target = live || (next && next.num);
+    var live = Object.keys(saved.live).filter(function (k) { return k !== 'AS'; })
+      .map(Number).sort(function (a, b) { return a - b; })[0];
     var html = '<header><h1>' + DATA.season + ' Dice Replay</h1>' +
       '<p class="sub">Bill\'s No Chart Baseball &middot; ' + played + ' of ' + DATA.games.length + ' games played</p></header>';
-    if (target) {
-      var g = meta(target);
+    if (saved.live.AS || (!live && asDue())) {
+      html += '<button class="big" data-open="AS">' + (saved.live.AS ? 'Resume' : 'Next') + ': All-Star Game' +
+        '<small>East All-Stars vs West All-Stars</small></button>';
+    } else if (live || next) {
+      var target = live || next.num, g = meta(target);
       html += '<button class="big" data-open="' + target + '">' + (live ? 'Resume' : 'Next') + ': Game ' + target +
         '<small>' + esc(DATA.names[g.away]) + ' at ' + esc(DATA.names[g.home]) + '</small></button>';
     }
     html += '<nav>' + tab('games', 'Schedule') + tab('standings', 'Standings') + tab('leaders', 'Leaders') +
-      tab('highs', 'Game Highs') + tab('teams', 'Team Stats') + tab('league', 'League Stats') + tab('save', 'Save') + '</nav>';
+      tab('stars', 'All-Stars') + tab('highs', 'Game Highs') + tab('teams', 'Team Stats') + tab('league', 'League Stats') +
+      tab('save', 'Save') + '</nav>';
     if (view.tab === 'games') html += schedule();
     else if (view.tab === 'standings') html += standings();
     else if (view.tab === 'leaders') html += leadersPage();
+    else if (view.tab === 'stars') html += starsPage();
     else if (view.tab === 'highs') html += highsPage();
     else if (view.tab === 'teams') html += teamsPage();
     else if (view.tab === 'league') html += leaguePage();
@@ -131,7 +158,20 @@
       html += '<button class="game" data-open="' + g.num + '"><span class="no">' + g.num + '</span>' +
         '<span class="match">' + away + ' <em>at</em> ' + homeTeam + '</span><span class="state">' + state + '</span></button>';
     });
-    return html;
+    return html + (round === AllStar.AFTER_ROUND ? starRow() : '');
+  }
+
+  function starRow() {
+    var done = saved.done.AS, ready = asReady(), match = 'East <em>vs</em> West', state = 'After round 20';
+    if (done) {
+      var g = allStarGame(), s = Stats.summary(done.rows, g.away, g.home);
+      var line = function (t) { return (s[t].dec === 'w' ? '<b>' : '') + t + ' ' + s[t].R + (s[t].dec === 'w' ? '</b>' : ''); };
+      match = line(g.away) + ' <em>at</em> ' + line(g.home);
+      state = 'Final';
+    } else if (saved.live.AS) state = 'In progress';
+    else if (ready) state = 'Ready';
+    return '<h3>All-Star Game</h3><button class="game"' + (ready ? ' data-open="AS"' : ' disabled') +
+      '><span class="no">AS</span><span class="match">' + match + '</span><span class="state">' + state + '</span></button>';
   }
 
   function standings() {
@@ -173,6 +213,65 @@
       table('Shutouts', all.SHO, plain, 'pit') +
       '<p class="note">Batting average and OPS need ' + Math.ceil(all.minAB - 1e-9) + ' at-bats; ERA needs ' +
       Math.ceil(all.minIP - 1e-9) + ' innings. Tap a player to see the card.</p>';
+  }
+
+  /* ------------------------------------------------------------ the All-Stars tab */
+  function starsPage() {
+    var picks = asSelection(), ready = asReady(), done = saved.done.AS;
+    var total = DATA.games.filter(function (g) { return g.round <= AllStar.AFTER_ROUND; }).length;
+    var html = '<p class="note">' + (ready
+      ? 'The squads are final, picked from rounds 1-' + AllStar.AFTER_ROUND + '.'
+      : 'Probable all-stars: the leaders after ' + picks.games + ' of the ' + total + ' games in rounds 1-' +
+        AllStar.AFTER_ROUND + '. The picks can change until round ' + AllStar.AFTER_ROUND + ' is finished.') + '</p>';
+    if (done) {
+      var g = allStarGame(), s = Stats.summary(done.rows, g.away, g.home);
+      html += '<button class="big" data-open="AS">All-Star Game: ' + g.away + ' ' + s[g.away].R + ', ' + g.home + ' ' + s[g.home].R +
+        '<small>Final &middot; see the box score</small></button>';
+    } else if (ready) {
+      html += '<button class="big" data-open="AS">' + (saved.live.AS ? 'Resume' : 'Play') + ' the All-Star Game<small>' +
+        'East All-Stars vs West All-Stars</small></button>';
+    } else {
+      html += '<p class="note">The game opens when round ' + AllStar.AFTER_ROUND + ' is finished (' + (total - picks.games) + ' games to go).</p>';
+    }
+
+    var notes = [];
+    picks.squads.forEach(function (squad) {
+      var ba = function (h) { return Stats.avg(Math.round(h.BA * 1000), 1000); };
+      var hitRow = function (h, pos, bench) {
+        if (h.empty) return '<tr><td class="l">' + pos + '</td><td class="l">none yet</td><td></td><td></td><td></td><td></td></tr>';
+        var star = squad.notes[h.id] || bench ? '*' : '';
+        if (squad.notes[h.id]) notes.push('* ' + esc(playerName(h.id)) + ' (' + h.team + ', ' + squad.name + '): ' + squad.notes[h.id] + '.');
+        return '<tr data-card="bat:' + h.id + '"><td class="l">' + pos + '</td><td class="l">' + esc(playerName(h.id)) + star +
+          '</td><td>' + h.team + '</td><td>' + ba(h) + '</td><td>' + h.HR + '</td><td>' + h.RBI + '</td></tr>';
+      };
+      var armRow = function (p, role, bench) {
+        var star = squad.notes[p.id] || bench ? '*' : '';
+        if (squad.notes[p.id]) notes.push('* ' + esc(playerName(p.id)) + ' (' + p.team + ', ' + squad.name + '): ' + squad.notes[p.id] + '.');
+        return '<tr data-card="pit:' + p.id + '"><td class="l">' + role + '</td><td class="l">' + esc(playerName(p.id)) + star + '</td><td>' +
+          p.team + '</td><td>' + p.W + '-' + p.L + '</td><td>' + (isFinite(p.era) ? Stats.round(p.era, 2).toFixed(2) : '-') +
+          '</td><td>' + p.K + '</td></tr>';
+      };
+      html += '<h2>' + squad.name + ' <small>' + squad.teams.join(' &middot; ') + '</small></h2>' +
+        '<table class="box"><tr><th class="l">Pos</th><th class="l">Player</th><th>Tm</th><th>BA</th><th>HR</th><th>RBI</th></tr>' +
+        squad.hitters.map(function (h) { return hitRow(h, h.pos); }).join('') +
+        (squad.dh ? hitRow(squad.dh, 'DH') : '') + '</table>' +
+        '<table class="box"><tr><th class="l">Inn</th><th class="l">Pitcher</th><th>Tm</th><th>W-L</th><th>ERA</th><th>SO</th></tr>' +
+        squad.pitchers.map(function (p, i) { return armRow(p, i ? '6+' : '1-5'); }).join('') + '</table>';
+      if (squad.added.length) {
+        html += '<table class="box"><tr><th class="l" colspan="6">Bench</th></tr>' + squad.added.map(function (x) {
+          notes.push('* ' + esc(playerName(x.player.id)) + ' (' + x.team + ', ' + squad.name + '): ' + esc(x.why) + '.');
+          return x.player.kind === 'pitcher' ? armRow(x.player, 'P', true) : hitRow(x.player, x.player.pos, true);
+        }).join('') + '</table>';
+      }
+    });
+    return html + (notes.length ? '<p class="note">' + notes.join('<br>') + '</p>' : '') +
+      '<p class="note">The sides are the three eastern and three western teams by city longitude: East ' +
+      picks.squads[0].teams.join(', ') + '; West ' + picks.squads[1].teams.join(', ') + '. Each side has the best OPS at every position ' +
+      '(a man\'s position is where he has started most), a designated hitter (the best OPS among the rest), and the two pitchers ' +
+      'with the best average of their wins rank and ERA rank. Hitters need ' + Math.ceil(picks.minAB - 1e-9) + ' at-bats and pitchers ' +
+      Math.ceil(picks.minIP - 1e-9) + ' innings. Every team has at least one all-star. The better pitcher works innings 1-5 ' +
+      'and the other from the 6th on. It is an exhibition: nothing in it counts in the standings or the statistics. ' +
+      'Tap a player to see the card.</p>';
   }
 
   function highsPage() {
@@ -266,7 +365,7 @@
   }
 
   function savePage() {
-    var n = Object.keys(saved.done).length;
+    var n = Object.keys(saved.done).filter(function (k) { return k !== 'AS'; }).length;
     var book = DATA.games.filter(function (g) { return g.result; }).length;
     return '<p>' + n + ' finished game' + (n === 1 ? '' : 's') + ' played in this app, and ' + book +
       ' from your workbook. Games played here are kept on this device only.</p>' +
@@ -280,6 +379,7 @@
       (localStorage.getItem(UNDO) ? '<button class="plain" data-do="unreset">Undo the last clear</button>' : '') +
       '<p class="note">This clears only the games played in the app. The ' + book +
       ' games from your workbook stay.</p>' +
+      '<p class="note">The All-Star game is kept in the backup too, but it is only an exhibition and never goes into the workbook.</p>' +
       '<p class="note credit">Player statistics: Lahman Baseball Database (CC BY-SA 3.0). The information used here was ' +
       'obtained free of charge from and is copyrighted by Retrosheet (www.retrosheet.org).</p>';
   }
@@ -301,7 +401,7 @@
     if (!confirm('Undo the last clear?\n\nThe results from before it come back. Anything played since is thrown away.')) return;
     try {
       var before = JSON.parse(localStorage.getItem(UNDO));
-      saved = { done: before.done, live: before.live };
+      saved = { done: before.done, live: before.live, asHome: before.asHome };
     } catch (e) { alert('There is nothing to undo.'); return; }
     localStorage.removeItem(UNDO);
     store();
@@ -313,22 +413,34 @@
   /* ------------------------------------------------------------ pre-game and box score */
   function preview(g) {
     var t = Stats.totals(finished());
-    var html = topBar('Game ' + g.num + ' &middot; Round ' + g.round);
+    var html = topBar(g.allStar ? 'All-Star Game' : 'Game ' + g.num + ' &middot; Round ' + g.round);
+    var squads = g.allStar ? asSelection().squads : [];
     [g.away, g.home].forEach(function (team, i) {
       var side = g.teams[team];
-      var p = DATA.pitching[side.starter], pt = t.pitching[side.starter];
       html += '<h2>' + esc(DATA.names[team]) + ' <small>' + (i ? 'home' : 'visitors') + '</small></h2><table class="box">';
       side.lineup.forEach(function (entry, n) {
         var c = DATA.batting[entry[0]], s = t.batting[entry[0]] || { H: 0, AB: 0, HR: 0, RBI: 0 };
         var figures = entry[1] === 'P' ? '<td></td><td></td>'
           : '<td>' + Stats.avg(s.H, s.AB) + '</td><td>' + (s.HR || 0) + ' HR</td>';
         html += '<tr data-card="bat:' + entry[0] + '"><td>' + (n + 1) + '</td><td class="l">' + esc(c.name) + fastMark(c) +
-          '</td><td>' + entry[1] + '</td>' + figures + '</tr>';
+          '</td><td>' + entry[1] + '</td>' + (g.allStar ? '<td>' + c.team + '</td>' : '') + figures + '</tr>';
       });
-      html += '<tr class="starter" data-card="pit:' + side.starter + '"><td>SP</td><td class="l">' + esc(p.name) + '</td><td>' + p.throws +
-        'HP</td><td>' + (pt ? pt.W + '-' + pt.L : '0-0') + '</td><td>' + (pt ? Stats.era(pt.ER, pt.IP) : '-') + '</td></tr></table>';
+      var pitchRow = function (label, id, first) {
+        var p = DATA.pitching[id], pt = t.pitching[id];
+        return '<tr' + (first ? ' class="starter"' : '') + ' data-card="pit:' + id + '"><td>' + label + '</td><td class="l">' + esc(p.name) +
+          '</td><td>' + p.throws + 'HP</td>' + (g.allStar ? '<td>' + p.team + '</td>' : '') + '<td>' + (pt ? pt.W + '-' + pt.L : '0-0') +
+          '</td><td>' + (pt ? Stats.era(pt.ER, pt.IP) : '-') + '</td></tr>';
+      };
+      html += pitchRow(g.allStar ? '1-5' : 'SP', side.starter, true) + (side.relief ? pitchRow('6+', side.relief) : '') + '</table>';
+      var bench = squads.filter(function (s) { return s.name === team; })[0];
+      if (bench && bench.added.length) {
+        html += '<p class="note">Also on the roster: ' + bench.added.map(function (x) { return esc(playerName(x.player.id)) + ' (' + x.team + ')'; }).join(', ') + '</p>';
+      }
     });
-    return html + '<p class="note">Figures are this replay to date. Tap a player to see the card.</p>' +
+    return html + '<p class="note">' + (g.allStar
+      ? esc(DATA.names[g.home]) + ' are the home side, drawn at random. The better pitcher works innings 1-5 and the other the 6th on. ' +
+        'The pitchers do not bat: each side has a designated hitter. An exhibition, so nothing here counts in the standings or the statistics. '
+      : '') + 'Figures are this replay to date. Tap a player to see the card.</p>' +
       '<div class="bar"><button class="swing" data-do="play">Play ball</button></div>';
   }
 
@@ -357,16 +469,20 @@
         .map(function (k) { return '<b>' + k + '</b> ' + extras[k].map(esc).join(', '); });
       if (notes.length) html += '<p class="note">' + notes.join(' &middot; ') + '</p>';
 
-      var sp = rows.filter(function (r) { return r.team === team && r.pos === 'SP'; })[0];
+      var arms = rows.filter(function (r) { return r.team === team && r.pos === 'SP'; });
       var against = { H: 0, BB: 0, SO: 0, R: 0 };
       rows.filter(function (r) { return r.team === other && r.pos !== 'SP'; }).forEach(function (r) {
         var s = Stats.parseLog(r.log);
         Object.keys(against).forEach(function (k) { against[k] += s[k]; });
       });
       html += '<table class="box"><tr><th class="l">Pitcher</th><th>IP</th><th>H</th><th>R</th><th>ER</th><th>BB</th><th>SO</th></tr>' +
-        '<tr><td class="l">' + esc(DATA.pitching[sp.id].name) + ' <small>' + String(sp.dec).toUpperCase() + '</small></td><td>' +
-        Stats.innings(sp.ip) + '</td><td>' + against.H + '</td><td>' + against.R + '</td><td>' + sp.er + '</td><td>' +
-        against.BB + '</td><td>' + against.SO + '</td></tr></table>';
+        arms.map(function (sp) {
+          // two men pitch in the All-Star game, so each row carries its own line
+          var x = sp.h === undefined ? against : { H: sp.h, R: sp.r, BB: sp.bb, SO: sp.so };
+          return '<tr><td class="l">' + esc(DATA.pitching[sp.id].name) + ' <small>' + String(sp.dec).toUpperCase() + '</small></td><td>' +
+            Stats.innings(sp.ip) + '</td><td>' + x.H + '</td><td>' + x.R + '</td><td>' + sp.er + '</td><td>' +
+            x.BB + '</td><td>' + x.SO + '</td></tr>';
+        }).join('') + '</table>';
     });
     return html;
   }
@@ -402,9 +518,10 @@
     view.num = num;
     current = null;
     var g = meta(num);
+    if (!g) { view.name = 'home'; return render(); }
     view.round = g.round;
     if (!rowsOf(g) && saved.live[num]) {
-      try { current = Game.replay(DATA, num, saved.live[num]); }
+      try { current = Game.replay(DATA, g, saved.live[num]); }
       catch (e) {
         alert('This saved game could not be read, so it starts over.');
         delete saved.live[num];
@@ -417,7 +534,7 @@
 
   function gameScreen() {
     var g = meta(view.num);
-    var title = 'Game ' + g.num + ' &middot; Round ' + g.round;
+    var title = g.allStar ? 'All-Star Game' : 'Game ' + g.num + ' &middot; Round ' + g.round;
     if (current) return playScreen(g, title);
     var done = saved.done[g.num];
     var rows = rowsOf(g);
@@ -460,19 +577,23 @@
       var line = (ps ? ps.W + '-' + ps.L : '0-0') + (ip ? ', ' + Stats.era(er, ip) + ' ERA' : '');
       // one colour for the visitors and one for the home team, so the boxes swap each half inning
       var batSide = G.half ? 'home' : 'away', pitSide = G.half ? 'away' : 'home';
+      // in the All-Star game each man's own team, not East or West
+      var batTeam = g.allStar ? batter.card.team : G.bat().team, pitTeam = g.allStar ? pitcher.card.team : G.fld().team;
       html += '<div class="situation">' + diamond(G) +
         '<div class="count"><div class="inning">' + (G.half ? '&#9660;' : '&#9650;') + ' ' + G.inning + '</div>' +
         '<div class="outs">' + [0, 1].map(function (i) { return '<i' + (G.outs > i ? ' class="on"' : '') + '></i>'; }).join('') +
         '<span>' + G.outs + ' out</span></div><button class="boxbtn" data-do="box">Box Score</button></div></div>';
       html += '<div class="matchup">' +
-        '<button class="' + batSide + '" data-card="bat:' + batter.id + '"><small>At bat &middot; ' + batter.pos + ' &middot; ' + G.bat().team + '</small>' +
+        '<button class="' + batSide + '" data-card="bat:' + batter.id + '"><small>At bat &middot; ' + batter.pos + ' &middot; ' + batTeam + '</small>' +
         '<b>' + esc(batter.card.name) + fastMark(batter.card) + '</b><span>' + today.H + ' for ' + today.AB + ' today' +
         (batter.pos === 'P' ? '' : ' &middot; ' + Stats.avg((bs.H || 0) + today.H, (bs.AB || 0) + today.AB) + ', ' +
           ((bs.HR || 0) + today.HR) + ' HR') + '</span></button>' +
-        '<button class="' + pitSide + '" data-card="pit:' + pitcher.id + '"><small>Pitching &middot; ' + G.fld().team + '</small><b>' + esc(pitcher.card.name) +
+        '<button class="' + pitSide + '" data-card="pit:' + pitcher.id + '"><small>Pitching &middot; ' + pitTeam + '</small><b>' + esc(pitcher.card.name) +
         '</b><span>' + line + ' &middot; ' + pitcher.s.SO + ' SO today</span></button></div>';
       // the bar keeps its height when there is nothing to say, so the buttons never move
-      var notes = Stats.hitterNotes(finished().filter(function (x) { return x.num < g.num; }),
+      var notes = Stats.hitterNotes(finished().filter(function (x) {
+        return g.allStar ? x.round <= AllStar.AFTER_ROUND : x.num < g.num;
+      }),
         batter.id, batter.log, DATA.teams.length, batter.pos === 'P').slice(0, 2);
       html += '<div class="buzz ' + batSide + (notes.length ? '' : ' quiet') + '">' +
         notes.map(function (n) { return '<p>' + esc(n) + '</p>'; }).join('') + '</div>';
@@ -582,7 +703,7 @@
     // earned runs are charged when a half inning ends, so add this half's to the man pitching
     var earned = G.earned().length;
     rows.forEach(function (r) {
-      if (r.pos === 'SP' && r.team === G.fld().team) r.er += earned;
+      if (r.pos === 'SP' && r.id === G.fld().pitcher.id) r.er += earned;
     });
     sheet.innerHTML = '<div class="panel"><h3>Box score &middot; ' + (G.half ? 'bottom' : 'top') + ' of inning ' + G.inning + '</h3>' +
       lineScore(g, lines(G), sums(G), { inning: G.inning }) + boxScore(g, rows, null, true) +
@@ -638,7 +759,7 @@
   /* ------------------------------------------------------------ backup */
   function backup() {
     var name = 'dice-' + DATA.season + '-backup.json';
-    var text = JSON.stringify({ app: KEY, done: saved.done, live: saved.live });
+    var text = JSON.stringify({ app: KEY, done: saved.done, live: saved.live, asHome: saved.asHome });
     var file = new File([text], name, { type: 'application/json' });
     // on a phone the share sheet can put the file in Files or send it; some browsers
     // offer to share and then refuse this kind of file, so download instead
@@ -664,7 +785,7 @@
       var s = JSON.parse(text);
       if (s.app !== KEY || !s.done || !s.live) throw new Error('not a backup');
       if (!confirm('Replace the games saved on this device with the backup?')) return;
-      saved = { done: s.done, live: s.live };
+      saved = { done: s.done, live: s.live, asHome: s.asHome };
       store();
       render();
     }).catch(function () { alert('That is not a backup file from this app.'); });
@@ -690,14 +811,14 @@
     if (el.hasAttribute('data-act')) return act(el.getAttribute('data-act'));
     if (what === 'close') { sheet.hidden = true; return; }
     if (rolling) return;
-    if (el.hasAttribute('data-open')) return open(Number(el.getAttribute('data-open')));
+    if (el.hasAttribute('data-open')) { var which = el.getAttribute('data-open'); return open(which === 'AS' ? 'AS' : Number(which)); }
     if (el.hasAttribute('data-round')) { view.round = Number(el.getAttribute('data-round')); return render(); }
     if (el.hasAttribute('data-tab')) { view.tab = el.getAttribute('data-tab'); return render(); }
     if (el.hasAttribute('data-team')) { view.team = el.getAttribute('data-team') || null; return render(); }
     if (el.hasAttribute('data-card')) return showCard(el.getAttribute('data-card'));
     if (what === 'home') return goHome();
     if (what === 'box') return showBox();
-    if (what === 'play') { current = Game.create(DATA, view.num); render(); window.scrollTo(0, 0); return; }
+    if (what === 'play') { current = Game.create(DATA, meta(view.num)); render(); window.scrollTo(0, 0); return; }
     if (what === 'restart' && confirm('Throw away this game and start it over?')) {
       delete saved.live[view.num];
       delete saved.done[view.num];

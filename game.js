@@ -66,11 +66,26 @@
     return null;
   }
 
+  /* number is a game number in data.games, or a game's own description (the All-Star game):
+     {num, round, away, home, allStar: true, teams: {team: {lineup, starter, relief}}}.
+     A side with a `relief` man changes pitchers as the 6th inning begins. */
+  var RELIEVE_IN = 6;
+
   function create(data, number) {
-    var meta = data.games.filter(function (x) { return x.num === number; })[0];
+    var meta = typeof number === 'object' ? number
+      : data.games.filter(function (x) { return x.num === number; })[0];
+
+    function pitcherOf(id) {
+      return {
+        id: id, card: data.pitching[id], table: diceTable(data.pitching[id]),
+        s: { outs: 0, H: 0, R: 0, ER: 0, BB: 0, SO: 0, HR: 0, HBP: 0, BF: 0, WP: 0, PB: 0 },
+        decision: ''
+      };
+    }
 
     function side(team) {
       var t = meta.teams[team];
+      var starter = pitcherOf(t.starter);
       return {
         team: team, name: data.names[team],
         lineup: t.lineup.map(function (entry) {
@@ -78,12 +93,9 @@
           return { id: entry[0], pos: entry[1], card: card, table: diceTable(card),
                    log: '', s: blankBatting() };
         }),
-        pitcher: {
-          id: t.starter, card: data.pitching[t.starter],
-          table: diceTable(data.pitching[t.starter]),
-          s: { outs: 0, H: 0, R: 0, ER: 0, BB: 0, SO: 0, HR: 0, HBP: 0, BF: 0, WP: 0, PB: 0 },
-          decision: ''
-        },
+        pitcher: starter,
+        pitchers: [starter],                       // everyone who pitched, in order
+        bullpen: t.relief ? [t.relief] : [],       // ids still to come in
         next: 0, runs: 0, hits: 0, errors: 0, line: []
       };
     }
@@ -118,6 +130,13 @@
     }
 
     function startHalf() {
+      var f = fld();
+      if (G.inning === RELIEVE_IN && f.bullpen.length) {
+        var man = pitcherOf(f.bullpen.shift());
+        f.pitcher = man;
+        f.pitchers.push(man);
+        G.say(f.name + ' bring in ' + man.card.name + ' to pitch.', 'change');
+      }
       var b = bat();
       b.line.push(0);
       G.outs = 0;
@@ -169,8 +188,14 @@
       var v = G.sides[0], h = G.sides[1];
       var winner = v.runs > h.runs ? v : h;
       var loser = winner === v ? h : v;
-      winner.pitcher.decision = 'W';
-      loser.pitcher.decision = 'L';
+      if (meta.allStar && G.win && G.loss) {
+        // with two pitchers each, the man on the mound when the winning lead was taken
+        G.win.decision = 'W';
+        G.loss.decision = 'L';
+      } else {
+        winner.pitcher.decision = 'W';
+        loser.pitcher.decision = 'L';
+      }
       G.over = true;
       G.pending = null;
       G.say('Final: ' + v.name + ' ' + v.runs + ', ' + h.name + ' ' + h.runs, 'final');
@@ -531,9 +556,13 @@
       side.lineup.forEach(function (b) {
         rows.push({ id: b.id, team: side.team, pos: b.pos, log: b.log, ip: null, er: null, dec: null });
       });
-      var p = side.pitcher;
-      rows.push({ id: p.id, team: side.team, pos: 'SP', log: '', ip: p.s.outs / 3, er: p.s.ER,
-                  dec: p.decision.toLowerCase() });
+      side.pitchers.forEach(function (p) {
+        var row = { id: p.id, team: side.team, pos: 'SP', log: '', ip: p.s.outs / 3, er: p.s.ER,
+                    dec: p.decision.toLowerCase() };
+        // the pitching lines the batters' logs cannot give when two men pitch
+        if (game.meta.allStar) { row.h = p.s.H; row.r = p.s.R; row.bb = p.s.BB; row.so = p.s.SO; }
+        rows.push(row);
+      });
     });
     return rows;
   }

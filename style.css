@@ -151,7 +151,7 @@ tr[data-open], tr[data-card] { cursor: pointer; }
 
 .plays { list-style: none; margin: 0; padding: 0; font-size: 13px; }
 .plays li { padding: 5px 2px; border-bottom: 1px solid var(--line); }
-.plays li.half { font-weight: 700; color: var(--gold); }
+.plays li.half, .plays li.change { font-weight: 700; color: var(--gold); }
 .plays li.final { font-weight: 700; }
 
 #sheet { position: fixed; inset: 0; background: rgba(0, 0, 0, .65); overflow: auto; padding: 20px 12px; }

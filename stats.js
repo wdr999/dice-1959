@@ -30,7 +30,7 @@
     [away, home].forEach(function (t) { teams[t] = { R: 0, H: 0, E: 0, dec: '' }; });
     rows.forEach(function (row) {
       var other = row.team === away ? home : away;
-      if (row.pos === 'SP') { teams[row.team].dec = row.dec; return; }
+      if (row.pos === 'SP') { if (row.dec) teams[row.team].dec = row.dec; return; }   // two pitchers: only one has the decision
       var s = parseLog(row.log);
       teams[row.team].R += s.R;
       teams[row.team].H += s.H;
@@ -239,6 +239,7 @@
 
     return {
       minAB: minAB, minIP: minIP,
+      batters: batters, pitchers: pitchers,      // everyone, with the season totals
       BA: most(hitters, 'BA'),
       OPS: most(hitters, 'OPS'),
       HR: most(batters, 'HR'),
@@ -497,7 +498,7 @@
   }
 
   var api = { parseLog: parseLog, summary: summary, standings: standings, totals: totals,
-              leaders: leaders, hitterNotes: hitterNotes, gameHighs: gameHighs, teamStats: teamStats, league: league, avg: avg, era: era, innings: innings };
+              leaders: leaders, hitterNotes: hitterNotes, gameHighs: gameHighs, teamStats: teamStats, league: league, avg: avg, era: era, innings: innings, round: round };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Stats = api;
 })(this);
