@@ -60,16 +60,33 @@
     });
     var lead = Math.max.apply(null, list.map(function (t) { return t.W - t.L; }));
     list.forEach(function (t) { t.PCT = pct(t); t.GB = (lead - (t.W - t.L)) / 2; });
-    if (schedule && finished.length) list[0].magic = magicNumber(list, schedule);
+    if (schedule && finished.length) {
+      list[0].magic = magicNumber(list, schedule);
+      markEliminated(list, schedule);
+    }
     return list;
+  }
+
+  function seasonGames(schedule, team) {
+    return schedule.filter(function (g) { return g.away === team || g.home === team; }).length;
+  }
+
+  /* out: the team can no longer finish first. Another already has more wins than it can reach,
+     or both it and a team above it are through. */
+  function markEliminated(list, schedule) {
+    var through = function (t) { return t.W + t.L === seasonGames(schedule, t.team); };
+    list.forEach(function (t, place) {
+      t.out = list.some(function (other, above) {
+        if (other === t) return false;
+        return seasonGames(schedule, t.team) - t.L < other.W || (above < place && through(t) && through(other));
+      });
+    });
   }
 
   /* Wins by the first-place team plus losses by a rival still needed to finish ahead
      of every other team; 0 once it has clinched. */
   function magicNumber(list, schedule) {
-    var season = function (t) {
-      return schedule.filter(function (g) { return g.away === t.team || g.home === t.team; }).length;
-    };
+    var season = function (t) { return seasonGames(schedule, t.team); };
     var first = list[0], games = season(first);
     return list.slice(1).reduce(function (most, t) {
       // when both are through, the order above has already settled it
