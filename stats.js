@@ -39,7 +39,7 @@
     return teams;
   }
 
-  function standings(teams, finished) {
+  function standings(teams, finished, schedule) {
     var table = {};
     teams.forEach(function (t) { table[t] = { team: t, W: 0, L: 0, RS: 0, RA: 0 }; });
     finished.forEach(function (game) {
@@ -53,12 +53,29 @@
     });
     var list = teams.map(function (t) { return table[t]; });
     var pct = function (t) { return t.W + t.L ? t.W / (t.W + t.L) : 0; };
-    var rpg = function (t) { return t.W + t.L ? t.RS / (t.W + t.L) : 0; };
-    // the report's order: wins less losses, then runs a game
-    list.sort(function (a, b) { return (b.W - b.L) - (a.W - a.L) || rpg(b) - rpg(a); });
+    var perGame = function (t, runs) { return t.W + t.L ? runs / (t.W + t.L) : 0; };
+    // wins less losses; ties go to most runs scored a game, then fewest allowed
+    list.sort(function (a, b) {
+      return (b.W - b.L) - (a.W - a.L) || perGame(b, b.RS) - perGame(a, a.RS) || perGame(a, a.RA) - perGame(b, b.RA);
+    });
     var lead = Math.max.apply(null, list.map(function (t) { return t.W - t.L; }));
     list.forEach(function (t) { t.PCT = pct(t); t.GB = (lead - (t.W - t.L)) / 2; });
+    if (schedule && finished.length) list[0].magic = magicNumber(list, schedule);
     return list;
+  }
+
+  /* Wins by the first-place team plus losses by a rival still needed to finish ahead
+     of every other team; 0 once it has clinched. */
+  function magicNumber(list, schedule) {
+    var season = function (t) {
+      return schedule.filter(function (g) { return g.away === t.team || g.home === t.team; }).length;
+    };
+    var first = list[0], games = season(first);
+    return list.slice(1).reduce(function (most, t) {
+      // when both are through, the order above has already settled it
+      if (games === first.W + first.L && season(t) === t.W + t.L) return most;
+      return Math.max(most, games + 1 - first.W - t.L);
+    }, 0);
   }
 
   function totals(finished) {
@@ -304,9 +321,10 @@
     var out = {};
     Object.keys(lists).forEach(function (k) {
       var compare;
-      if (k === 'slams' || k === 'cycles') compare = function (a, b) { return b.round - a.round; };
-      else if (k === 'fewHits') compare = function (a, b) { return a.value - b.value || b.round - a.round; };
-      else compare = function (a, b) { return b.value - a.value || b.round - a.round; };
+      // ties: the latest game first
+      if (k === 'slams' || k === 'cycles') compare = function (a, b) { return b.num - a.num; };
+      else if (k === 'fewHits') compare = function (a, b) { return a.value - b.value || b.num - a.num; };
+      else compare = function (a, b) { return b.value - a.value || b.num - a.num; };
       out[k] = top(lists[k], compare);
     });
     return out;

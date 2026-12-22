@@ -175,13 +175,16 @@
   }
 
   function standings() {
-    var rows = Stats.standings(DATA.teams, finished()).map(function (t) {
+    var rows = Stats.standings(DATA.teams, finished(), DATA.games).map(function (t) {
+      var magic = t.magic === undefined ? '' : t.magic > 0 ? t.magic : 'In';
       return '<tr><td class="l">' + esc(DATA.names[t.team]) + '</td><td>' + t.W + '</td><td>' + t.L +
         '</td><td>' + Stats.avg(t.W, t.W + t.L) + '</td><td>' + (t.GB ? t.GB.toFixed(1) : '-') +
-        '</td><td>' + t.RS + '</td><td>' + t.RA + '</td></tr>';
+        '</td><td>' + t.RS + '</td><td>' + t.RA + '</td><td class="value">' + magic + '</td></tr>';
     }).join('');
-    return '<table class="box"><tr><th class="l">Team</th><th>W</th><th>L</th><th>Pct</th><th>GB</th><th>RS</th><th>RA</th></tr>' +
-      rows + '</table>';
+    return '<table class="box"><tr><th class="l">Team</th><th>W</th><th>L</th><th>Pct</th><th>GB</th><th>RS</th><th>RA</th>' +
+      '<th>Magic</th></tr>' + rows + '</table>' +
+      '<p class="note">Ties go to the most runs scored per game, then the fewest allowed. ' +
+      'Magic is the first-place team&rsquo;s magic number; In means it has clinched.</p>';
   }
 
   function playerName(id) { return (DATA.batting[id] || DATA.pitching[id]).name; }
